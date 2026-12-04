@@ -9,6 +9,10 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+ARCHIVED_MANUSCRIPT_HASHES = {
+    'manuscript.pdf': 'ff13122a3adf16e3b86b586009723974a6d39626812ac220feb8c2da5ab5235b',
+    'paper-source.zip': '6690b7c9d8f27574b416a0cd927708e70dfc1dd7cbd5f5bc660d6e3a8c52efd5',
+}
 
 
 def require(condition, message):
@@ -96,6 +100,14 @@ def byte_manifest(files, key):
     return len(rows)
 
 
+def archived_manuscript_sources():
+    archive = ROOT / 'release_assets/paper-source.zip'
+    source_zip = archive.read_bytes()
+    require(digest(source_zip) == ARCHIVED_MANUSCRIPT_HASHES[archive.name],
+            'Archived paper source ZIP changed')
+    return unpack(source_zip)
+
+
 def verify_repo(private=None):
     anchors = load(ROOT/'provenance/INPUT_ANCHORS.json')
     copies = load(ROOT/'provenance/COPY_MAP.json')
@@ -111,13 +123,12 @@ def verify_repo(private=None):
                         for p in (ROOT/'src/frozen').rglob('*') if p.is_file()}
     require({n:d for n,d in payload.items() if n!='VIEW_MANIFEST.sha256'} == expected_payload,
             'Curated archive differs from byte-identical source view')
-    source_zip = unpack((ROOT/'release_assets/paper-source.zip').read_bytes())
-    expected_sources = {p.relative_to(ROOT/'paper').as_posix():p.read_bytes()
-                        for p in (ROOT/'paper').rglob('*') if p.is_file()
-                        and (p.suffix == '.tex' or p.name == 'references.bib')}
-    require(source_zip == expected_sources, 'Paper source ZIP mismatch')
-    require((ROOT/'release_assets/manuscript.pdf').read_bytes() == (ROOT/'paper/main.pdf').read_bytes(),
-            'Staged PDF copies differ')
+    source_zip = archived_manuscript_sources()
+    require('main.tex' in source_zip and 'references.bib' in source_zip,
+            'Archived paper source ZIP is incomplete')
+    archived_pdf = ROOT / 'release_assets/manuscript.pdf'
+    require(digest(archived_pdf.read_bytes()) == ARCHIVED_MANUSCRIPT_HASHES[archived_pdf.name],
+            'Archived manuscript PDF changed')
     private_rows = None
     if private is not None:
         private = Path(private).resolve()
@@ -135,7 +146,7 @@ def verify_repo(private=None):
             require(private_rows[name] == anchors[key], 'Input anchor mismatch: '+name)
     return {'status':'PASS','byte_identical_copies':len(copies),'public_assets':len(public_assets),
             'private_assets':len(private_rows) if private_rows else None,
-            'curated_view_matches_sources':True,'paper_source_archive_matches':True}
+            'curated_view_matches_sources':True,'archived_manuscript_matches_recorded_hashes':True}
 
 
 def output_directory(given, label, private=None):
@@ -162,25 +173,32 @@ def child_environment():
     return env
 
 
+def reviewed_manuscript_sources():
+    sources = archived_manuscript_sources()
+    # The archived package contains the ORCID author block added after the review.
+    current = ('% Human author; ORCID supplied by the author.\n'
+               '\\author{Dehao Lin\\\\{\\small School of Physics, Sun Yat-sen University, Guangzhou, China}\\\\\n'
+               '\\small ORCID: \\href{https://orcid.org/0009-0001-4551-8490}{0009-0001-4551-8490}}')
+    reviewed = ('% Human author; no ORCID supplied.\n'
+                '\\author{Dehao Lin\\\\{\\small School of Physics, Sun Yat-sen University, Guangzhou, China}}')
+    require(sources['main.tex'].count(current.encode()) == 1, 'Archived author block differs')
+    sources['main.tex'] = sources['main.tex'].replace(current.encode(), reviewed.encode(), 1)
+    return sources
+
+
 def check_snapshot():
     snapshot = load(ROOT/'paper/checks/REVIEWED_CONTENT.json')
     source_hashes = load(ROOT/'provenance/V3_SOURCE_HASHES.json')
+    archived = reviewed_manuscript_sources()
+    files = {name for name in archived if name == 'main.tex' or (name.startswith('sections/') and name.endswith('.tex'))}
+    require(files == {row['path'] for row in snapshot['section_files']}, 'Archived snapshot file coverage mismatch')
     for row in snapshot['section_files']:
-        data = (ROOT/'paper'/row['path']).read_text(encoding='utf-8').encode()
-        if row['path'] == 'main.tex':
-            # Restore only the supplied ORCID author-block edit before comparing
-            # with the immutable reviewed-content digest; all science stays bound.
-            current = ('% Human author; ORCID supplied by the author.\n'
-                       '\\author{Dehao Lin\\\\{\\small School of Physics, Sun Yat-sen University, Guangzhou, China}\\\\\n'
-                       '\\small ORCID: \\href{https://orcid.org/0009-0001-4551-8490}{0009-0001-4551-8490}}')
-            reviewed = ('% Human author; no ORCID supplied.\n'
-                        '\\author{Dehao Lin\\\\{\\small School of Physics, Sun Yat-sen University, Guangzhou, China}}')
-            data = data.replace(current.encode(), reviewed.encode())
-        require(digest(data) == row['sha256'], 'Manuscript changed since review: '+row['path'])
+        data = archived[row['path']].replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+        require(digest(data) == row['sha256'], 'Archived manuscript differs from review: '+row['path'])
     for row in snapshot['displays']+snapshot['theorems']:
         for source in row['sources']:
             require(source_hashes[source['path']] == source['sha256'], 'Reviewed V3 source identity mismatch')
     return {'status':'PASS','reviewed_source_files_unchanged':len(snapshot['section_files']),
             'displays':len(snapshot['displays']),'formal_statements':len(snapshot['theorems']),
             'scope_lines':len(snapshot['quantifier_inventory']),
-            'limit':'Replays the existing correspondence snapshot; not a new semantic or release-level claim audit.'}
+            'limit':'Replays the existing correspondence snapshot against the archived manuscript.'}

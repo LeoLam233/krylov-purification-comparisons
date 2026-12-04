@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 from staging_common import (ROOT, require, save, load, verify_repo, check_snapshot,
-                            output_directory, child_environment)
+                            output_directory, child_environment, materialize,
+                            reviewed_manuscript_sources)
 
 
 def main():
@@ -22,7 +23,14 @@ def main():
         if args.private_assets:
             with tempfile.TemporaryDirectory(prefix='krylov-paper-check-') as tmp:
                 tmp=Path(tmp)
-                shutil.copytree(ROOT/'paper',tmp/'paper')
+                shutil.copytree(ROOT/'paper/checks',tmp/'paper/checks')
+                materialize(reviewed_manuscript_sources(),tmp/'paper')
+                shutil.copyfile(ROOT/'release_assets/manuscript.pdf',tmp/'paper/main.pdf')
+                for name in ('CLAIM_SOURCE_MAP.md','NOTATION_MAP.md'):
+                    shutil.copyfile(ROOT/'formalization/source-reference'/name,tmp/'paper'/name)
+                for name in ('BIBLIOGRAPHY_PROVENANCE.md','PROPOSED_NONAUTHORITATIVE_IMPROVEMENTS.md',
+                             'AI_ASSISTANCE_DISCLOSURE_TODO.md','BUILD.md'):
+                    shutil.copyfile(ROOT/'paper'/name,tmp/'paper'/name)
                 shutil.copytree(ROOT/'scripts/paper_stage',tmp/'scripts')
                 (tmp/'inputs').mkdir()
                 bundle='Krylov_Codex_COMPLETE_INPUT_BUNDLE_2026-09-23.zip'

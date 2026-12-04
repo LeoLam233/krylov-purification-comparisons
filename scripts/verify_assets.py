@@ -11,13 +11,12 @@ def main():
     report = verify_repo(args.private_assets)
     report['paper_snapshot'] = check_snapshot()
     manifest = ROOT/'PUBLIC_TREE.sha256'
-    if manifest.exists():
-        rows = verify_manifest(ROOT,manifest)
-        actual = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if p.is_file()
-                  and not any(x in {'.git','.local','.venv','__pycache__'} for x in p.relative_to(ROOT).parts)
-                  and p.name != 'PUBLIC_TREE.sha256'}
-        require(actual == set(rows), 'Public-tree manifest coverage mismatch')
-        report['public_tree_files'] = len(rows)
+    rows = verify_manifest(ROOT,manifest)
+    actual = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if p.is_file()
+              and not any(x in {'.git','.local','.venv','__pycache__'} for x in p.relative_to(ROOT).parts)
+              and p != manifest}
+    require(actual == set(rows), 'Public-tree manifest coverage mismatch')
+    report['public_tree_files'] = len(rows)
     print(json.dumps(report, indent=2))
 
 

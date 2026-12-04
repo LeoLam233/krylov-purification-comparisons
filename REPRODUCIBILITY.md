@@ -78,11 +78,12 @@ python scripts/build_paper.py --engine tectonic
 python scripts/build_paper.py --engine /path/to/tectonic --cache /path/to/cache --offline
 ```
 
-The public check verifies the final manuscript source against its derived fingerprint
-snapshot. Original scientific display, formal-statement and scope records remain unchanged;
-only approved wording and release-metadata source hashes are refreshed, as recorded in the final delta audit.
-The private mode additionally replays the unchanged original integrity and paper
-check scripts against the complete bundle in a temporary paper project. This covers
+The public check compares the archived manuscript package with its recorded hashes
+and verifies the archived source against the original correspondence snapshot.
+The current manuscript PDF and source are covered by `PUBLIC_TREE.sha256` and the
+clean build uses the current `paper/` source. The private mode additionally replays
+the original integrity and paper checks against the verified archived source and
+the complete bundle in a temporary paper project. This covers
 71 displays, 14 formal statements, 181 scope trigger lines, the mapped V3 hashes,
 20 exact arithmetic checks and five citations. It checks the existing review; it
 does not claim a fresh semantic review, release-level audit or human validation.
@@ -94,6 +95,15 @@ Generated PDFs/logs go to `.local/paper-build-*`; the staged PDF and sources rem
 unchanged. PDF metadata may change, so staging verification also compares rendered
 pages with the supplied completed PDF. Compiler/cache binaries are tooling, not
 scientific input or repository release assets.
+
+## GitHub verification
+
+Pushes and pull requests check the public file inventory, the archived publication
+and the frozen proof-source hashes. A change limited to the current manuscript,
+reader documentation or publication checks uses these lightweight checks. Changes
+to Lean sources, dependencies, proof verification or frozen evidence also run the
+full Lean verification. Run **Lean source-only release verification** manually in
+GitHub Actions to request the full verification of a selected ref.
 
 ## Known limits
 

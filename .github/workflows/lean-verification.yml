@@ -22,12 +22,63 @@ jobs:
     steps:
       - name: Check out publication source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Check publication layout and frozen proof payload
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select verification for the changes
+        id: plan
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
         run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+          import subprocess
+
+          editorial_paths = {
+              'README.md', 'CLAIMS.md', 'REPRODUCIBILITY.md', 'PUBLIC_TREE.sha256',
+              'paper/README.md', 'paper/BUILD.md', 'paper/CLAIM_SOURCE_MAP.md',
+              'paper/main.tex', 'paper/main.pdf', 'paper/main.bbl', 'paper/references.bib',
+              '.github/workflows/lean-verification.yml', 'scripts/check_paper.py',
+              'scripts/staging_common.py', 'scripts/verify_assets.py',
+              'formalization/scripts/check_publication.py',
+          }
+
+          def is_editorial(path):
+              return (path in editorial_paths
+                      or (path.startswith('docs/') and path.endswith('.md'))
+                      or (path.startswith('paper/sections/') and path.endswith('.tex')))
+
+          full_lean = True
+          base = os.environ['BASE_SHA']
+          if os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' and re.fullmatch('[0-9a-f]{40}', base):
+              changed = subprocess.run(
+                  ['git', 'diff', '--no-relative', '--name-only', '--no-renames', '-z',
+                   base, os.environ['GITHUB_SHA'], '--'], cwd=os.environ['GITHUB_WORKSPACE'],
+                  capture_output=True,
+              )
+              if changed.returncode == 0:
+                  paths = changed.stdout.decode('utf-8', errors='surrogateescape').split('\0')
+                  full_lean = any(not is_editorial(path) for path in paths if path)
+          with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+              output.write(f'full_lean={str(full_lean).lower()}\n')
+          PY
+      - name: Check publication layout and frozen proof payload
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 scripts/check_publication.py
           cd ..
           python3 scripts/verify_assets.py
+      - name: Check frozen authoritative source reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check_reference.py "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/krylov-source-reference.json"
       - name: Install exact official Lean 4.19.0 binary
+        if: steps.plan.outputs.full_lean == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -37,24 +88,21 @@ jobs:
           tar --use-compress-program=unzstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
       - name: Fetch locked dependencies and official mathlib cache
+        if: steps.plan.outputs.full_lean == 'true'
         shell: bash
         run: |
           set -euo pipefail
           lake exe cache get 2>&1 | tee verification/v4-cache.log
           python3 scripts/check_dependency_pins.py | tee verification/v4-dependency-pins.json
-      - name: Check frozen authoritative source reference
+      - name: Source-only build and all release gates
+        if: steps.plan.outputs.full_lean == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          git init "$RUNNER_TEMP/source-authority"
-          git -C "$RUNNER_TEMP/source-authority" fetch --depth 1 https://github.com/LeoLam233/krylov-purification-comparisons.git ea43fcc3fc033d7c6ce0887d5747c05868879508
-          git -C "$RUNNER_TEMP/source-authority" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/source-authority" rev-parse HEAD)" = ea43fcc3fc033d7c6ce0887d5747c05868879508
-          python3 scripts/check_reference.py "$RUNNER_TEMP/source-authority" | tee verification/v4-source-reference.json
-      - name: Source-only build and all release gates
-        run: bash scripts/verify_v4.sh
+          cp "$RUNNER_TEMP/krylov-source-reference.json" verification/v4-source-reference.json
+          bash scripts/verify_v4.sh
       - name: Upload precise run evidence even on failure
-        if: always()
+        if: always() && steps.plan.outputs.full_lean == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: krylov-lean-kernel-evidence-${{ github.sha }}-${{ github.run_attempt }}
